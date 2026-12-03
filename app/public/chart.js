@@ -4,6 +4,7 @@ import { INDICATORS, inputValues } from './indicators.js';
 import { TF_MS, printTf } from './orderflow.js';
 import { createDrawings } from './drawings/index.js';
 import { FootprintLayer } from './footprint.js';
+import { DomLayer, createDepthFeed } from './dom.js';
 
 const LWC = window.LightweightCharts;
 const PAGE = 500;
@@ -142,6 +143,8 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
   candles.attachPrimitive(fpLayer); // first, so the order-flow drawings paint over the cells
   const drawings = new Drawings(getComputedStyle(document.body).fontFamily);
   candles.attachPrimitive(drawings);
+  const domLayer = new DomLayer({ font: getComputedStyle(document.body).fontFamily, colors: C });
+  candles.attachPrimitive(domLayer); // under the user's drawings
   const userDrawings = createDrawings({
     chart, series: candles, container, state, tfMs: TF_MS,
     font: getComputedStyle(document.body).fontFamily, onChange: onDrawingsChange, remote: drawingRemote,
@@ -156,7 +159,7 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
     plots = [];
     let nextPane = 1;
     for (const ind of INDICATORS) {
-      if (!enabled.has(ind.id) || ind.draw) continue;
+      if (!enabled.has(ind.id) || ind.draw || ind.dom) continue;
       const pane = ind.overlay ? 0 : nextPane++;
       ind.plots.forEach((def, index) => {
         const series = def.histogram
@@ -318,6 +321,19 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
   }
   setInterval(() => loadImbalance(true), IMB_POLL_MS);
 
+  // ---------------------------------------------------------------- DOM (live order book, public/dom.js)
+
+  let depth = null; // feed of the shown symbol while DOM is on
+
+  function syncDom() {
+    const ind = INDICATORS.find((i) => i.id === 'dom');
+    const on = enabled.has('dom') && state.symbol;
+    if (depth && (!on || depth.symbol !== state.symbol)) { depth.stop(); depth = null; }
+    if (on && !depth) depth = createDepthFeed(state.symbol, () => domLayer.update());
+    Object.assign(domLayer, { feed: depth, info: state.info, settings: values(ind) });
+    domLayer.update();
+  }
+
   // ---------------------------------------------------------------- footprint
 
   const fetchFootprint = (key, before, limit) => {
@@ -427,6 +443,8 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
     const c = p.seriesData.get(candles);
     hovering = Boolean(c);
     showLegend(c ? { ...c, volume: p.seriesData.get(volume)?.value ?? 0 } : state.bars.at(-1));
+    domLayer.hover = p.point ?? null;
+    if (depth) domLayer.update();
   });
 
   function render() {
@@ -465,6 +483,7 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
     drawAlerts();
     subscribe(info.symbol, tf); // subscribe first so no update is lost while history loads
     startFootprint();
+    syncDom();
     try {
       const bars = await fetchHistory(info.symbol, tf, Date.now() + 1);
       if (my !== seq) return;
@@ -548,10 +567,12 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
       loadPrints();
       loadImbalance();
       loadGaps();
+      syncDom();
     },
     setSettings(map) {
       settings = map;
       paintDrawings();
+      syncDom();
       loadPrints(); // a longer Absorption lookback needs older prints
       loadImbalance();
     },

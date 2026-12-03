@@ -85,7 +85,7 @@ const DIM = '#8a6a1f';
 // gets its own pane. plots[i] matches calc(closes)[i].
 // draw(data, settings): order-flow overlay painted as drawings instead of series; prints: needs lower-timeframe
 // bars, printBars(settings): chart bars those must cover; inputs: editable settings (see orderflow.js INPUTS);
-// footprint: needs the server's footprint (recorded symbols only).
+// footprint: needs the server's footprint (recorded symbols only); dom: the live order book column (dom.js).
 export const INDICATORS = [
   { id: 'sma20', cmd: 'SMA', label: 'SMA 20', overlay: true, plots: [{ color: AMBER }], calc: (c) => [sma(c, 20)] },
   { id: 'ema50', cmd: 'EMA', label: 'EMA 50', overlay: true, plots: [{ color: TEAL }], calc: (c) => [ema(c, 50)] },
@@ -127,6 +127,14 @@ export const INDICATORS = [
     id: 'imbalance', cmd: 'IMB', label: 'IMBALANCE LEVELS', overlay: true, inputs: INPUTS.imbalance,
     footprint: true, // zones come from the server's recorded footprint (/api/imbalance)
     draw: (d) => imbalanceLevels(d.bars, d.imbalance),
+  },
+  {
+    // ATAS MBO DOM on a Level 2 feed: Binance has no per-order data, so one block per price level
+    id: 'dom', cmd: 'DOM', label: 'DOM (LEVEL 2)', overlay: true, dom: true,
+    inputs: [
+      { key: 'big', label: 'SOROT LEVEL ≥ SIZE (0 = MATI)', def: 0, min: 0 },
+      { key: 'width', label: 'LEBAR KOLOM (PX)', def: 160, min: 40, max: 600, int: true },
+    ],
   },
 ];
 

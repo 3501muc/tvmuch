@@ -39,6 +39,13 @@ untuk perangkat Anda lewat Tailscale. Tidak perlu domain.
   resistance merah dari imbalance diagonal bertumpuk, label `6.5x | 120k`, berhenti saat disentuh harga. Dihitung
   server dari footprint per tick; tampil di mode candle maupun footprint. INDIKATOR ▾ → SET → **ALERT SENTUH
   ZONA** untuk push saat harga menyentuh zona terbuka simbol + timeframe itu.
+  **DOM (LEVEL 2)** (`DOM`): order book live sebagai kolom di kanan pane harga, seperti MBO DOM di ATAS. ATAS
+  menggambar satu blok per order kalau feed-nya market-by-order (mis. CME), dan satu blok per harga kalau feed-nya
+  Level 2. Binance hanya punya Level 2, jadi tiap bar = total size asli di satu level (hijau bid, merah ask), tanpa
+  jumlah order dan tanpa blok tebakan. Browser mengambil snapshot + stream `@depth@100ms` langsung dari Binance
+  (spot 5000 level, perp 1000 level per sisi) dan sinkron ulang kalau ada update yang hilang. Level yang terlalu
+  tipis digabung per 1-2-5 tick. Arahkan mouse ke bar untuk harga, size, dan jam update terakhir. SET: sorot level
+  ≥ size (satuan koin dasar) dan lebar kolom.
 - **F2 SCREEN**: semua pair per quote asset (USDT, IDR, …), urut per kolom, filter, volume minimum.
 - **F3 ALERT**: alert harga sekali-picu, alert sentuh zona Imbalance (`IMB`) dan alert Absorption (`ABS`) + notifikasi push ke iPhone dan
   laptop (Telegram opsional).
@@ -205,7 +212,7 @@ $env:PGHOST="localhost"; $env:PGUSER="postgres"; $env:PGPASSWORD="..."; $env:PGD
 node src/index.js
 ```
 Buka http://localhost:3000. Push notification juga jalan di `localhost` pada Chrome/Edge.
-Tes aturan Imbalance Levels, geometri alat gambar, dan merge sinkron gambar (tanpa database): `npm test` di folder `app`.
+Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, dan order book DOM (tanpa database): `npm test` di folder `app`.
 
 ## Konfigurasi
 
@@ -274,6 +281,10 @@ Tes aturan Imbalance Levels, geometri alat gambar, dan merge sinkron gambar (tan
   yang sama diubah di dua perangkat: yang tersinkron terakhir menang. Undo/redo hanya selama halaman terbuka. Alat v1 belum termasuk brush, pitchfork, Gann, pola, dan Elliott.
   Belum ada juga menu klik kanan, pilih banyak gambar, copy-paste, ukur cepat `Shift`+klik, mode gambar berulang,
   dan tab Visibility per timeframe.
+- **DOM hanya sejauh snapshot Binance.** Di luar rentang snapshot (BTC spot ±$1.800, perp ±$70 per sisi) stream
+  cuma melaporkan level yang berubah, jadi bagian itu tidak digambar; harga keluar rentang memicu snapshot baru.
+  Tidak ada data per order (MBO), jumlah order, atau riwayat DOM. Saat koneksi ke Binance putus atau sinkron
+  ulang, kolom hanya menulis `DOM: SINKRON…` sampai book lengkap lagi.
 - **Belum ada compare, multi-chart, dan Pine.**
 - **Celah panjang.** Kalau app mati lebih dari ±20.000 bar, hanya 1.000 bar terbaru yang diisi ulang.
 
