@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060606">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Terminal">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" href="/icons/icon-192.png">
+  <title>Terminal</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="fkeys">
+    <nav class="tabs" aria-label="Tampilan">
+      <button data-view="chart"><span class="fk">F1 </span>CHART</button>
+      <button data-view="screen"><span class="fk">F2 </span>SCREEN</button>
+      <button data-view="alert"><span class="fk">F3 </span>ALERT</button>
+      <button data-view="watch"><span class="fk">F4 </span>WATCH</button>
+    </nav>
+    <span id="clock" class="clock"></span>
+    <span id="status" class="status">OFFLINE</span>
+  </header>
+
+  <main class="views">
+    <section id="view-chart" class="view">
+      <aside class="side">
+        <div class="title">WATCHLIST</div>
+        <table id="side-watch" class="tbl"></table>
+        <div class="title">ALERT AKTIF</div>
+        <div id="side-alerts" class="mini"></div>
+      </aside>
+      <div class="chart-area">
+        <div class="tool-wrap">
+          <div id="toolbar" class="toolbar" role="toolbar" aria-label="Chart"></div>
+          <div id="pop" class="pop" hidden></div>
+        </div>
+        <div id="chart-head" class="chart-head"></div>
+        <div id="legend" class="legend"></div>
+        <div class="chart-row">
+          <nav id="rail" class="rail" aria-label="Alat gambar"></nav>
+          <div id="chart" class="chart"></div>
+          <div id="draw-bar" class="draw-bar" role="toolbar" aria-label="Gaya gambar" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-screen" class="view" hidden>
+      <div id="screen-bar" class="toolbar"></div>
+      <div id="screen-head" class="title"></div>
+      <div class="scroll"><table id="screen-table" class="tbl"></table></div>
+    </section>
+
+    <section id="view-alert" class="view" hidden>
+      <div id="notif-line" class="title"></div>
+      <div id="notif-actions" class="actions"></div>
+      <div class="scroll"><table id="alert-table" class="tbl"></table></div>
+    </section>
+
+    <section id="view-watch" class="view" hidden>
+      <div class="scroll"><table id="watch-table" class="tbl"></table></div>
+    </section>
+  </main>
+
+  <div id="out" class="out" role="log" aria-live="polite"></div>
+  <form id="cmd-form" class="cmd" autocomplete="off">
+    <label for="cmd" class="prompt">&gt;</label>
+    <input id="cmd" type="text" autocapitalize="characters" autocorrect="off" spellcheck="false"
+           enterkeyhint="go" placeholder="HELP untuk daftar perintah" aria-label="Perintah">
+  </form>
+  <footer class="foot">
+    DATA BINANCE · CHART <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>
+  </footer>
+
+  <script src="/vendor/lightweight-charts.js"></script>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+# DOMAIN dari .env. Nama domain -> HTTPS otomatis (Let's Encrypt). ":80" -> HTTP saja.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

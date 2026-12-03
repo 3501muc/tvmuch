@@ -1,0 +1,76 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: market
+      POSTGRES_USER: market
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U market -d market"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    init: true
+    logging: *logging
+    # Only reachable from the VPS itself; `tailscale serve` publishes it to your tailnet over HTTPS.
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      PGHOST: db
+      PGUSER: market
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: market
+      SYMBOLS: ${SYMBOLS:-BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT}
+      FOOTPRINT_SYMBOLS: ${FOOTPRINT_SYMBOLS:-}
+      FOOTPRINT_BACKFILL_DAYS: ${FOOTPRINT_BACKFILL_DAYS:-14}
+      FOOTPRINT_RETENTION_DAYS: ${FOOTPRINT_RETENTION_DAYS:-14}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Optional public mode with your own domain: docker compose --profile public up -d
+  caddy:
+    image: caddy:2.8-alpine
+    profiles: ["public"]
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  dbdata:
+  caddy_data:
+  caddy_config:
