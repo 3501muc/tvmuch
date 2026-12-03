@@ -41,8 +41,9 @@ export function extend(a, b, far = 1e5) {
   return { x: a.x + ((b.x - a.x) / len) * far, y: a.y + ((b.y - a.y) / len) * far };
 }
 
-// Shift while placing or dragging a line end: keep `to` on the nearest multiple of 45° from `from`.
-export function snap45(from, to) {
+// Shift while placing or dragging a line end: keep `to` on the nearest multiple of 45° from `from`. With bar(x)
+// (the nearest bar centre) the end sits on a bar and y follows, so 45° stays exact; vertical keeps from's bar.
+export function snap45(from, to, bar) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
@@ -50,15 +51,28 @@ export function snap45(from, to) {
   const ux = exact(Math.cos(angle));
   const uy = exact(Math.sin(angle));
   const len = dx * ux + dy * uy;
-  return { x: from.x + ux * len, y: from.y + uy * len };
+  const q = { x: from.x + ux * len, y: from.y + uy * len };
+  if (!bar || !ux) return q;
+  const x = bar(q.x);
+  return { x, y: from.y + (x - from.x) * Math.sign(uy) * Math.sign(ux) }; // slope 0 or ±1
 }
+
+// Shift while moving a whole drawing: only along the main axis of the move.
+export const lockAxis = (dx, dy) => (Math.abs(dx) >= Math.abs(dy) ? { dx, dy: 0 } : { dx: 0, dy });
 
 // Fib retracement as in TradingView: level 0 at the second point, 1 at the first, 1.618 beyond the first.
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
 export const fibPrice = (p1, p2, level) => p2 + (p1 - p2) * level;
 
+// Magnet reach in px as TradingView: weak 50, strong any distance; Ctrl flips it (off -> strong, on -> off).
+// null = no magnet.
+export function magnetPx(mode, ctrl) {
+  if (ctrl) return mode ? null : Infinity;
+  return mode === 'strong' ? Infinity : mode === 'weak' ? 50 : null;
+}
+
 // Magnet: the bar's open/high/low/close nearest to screen y when within px pixels, else null.
-export function magnetPrice(bar, y, yOf, px = 12) {
+export function magnetPrice(bar, y, yOf, px) {
   let best = null;
   let dist = px;
   for (const v of [bar.open, bar.high, bar.low, bar.close]) {
@@ -66,6 +80,14 @@ export function magnetPrice(bar, y, yOf, px = 12) {
     if (d <= dist) { best = v; dist = d; }
   }
   return best;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const two = (n) => String(n).padStart(2, '0');
+// Local time for the time-axis label of an anchor: "03 Dec '26 04:05".
+export function fmtAxisTime(ms) {
+  const d = new Date(ms);
+  return `${two(d.getDate())} ${MONTHS[d.getMonth()]} '${two(d.getFullYear() % 100)} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 // 90 minutes -> "1h 30m", 2 days 4 hours -> "2d 4h".

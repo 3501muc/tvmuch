@@ -8,6 +8,9 @@
 //   handles(v, P, d)?         drag handles [{k, x, y}]; default one per anchor, k = anchor index; k 'body' moves all
 //   drag(d, k, at, env)?      move handle k to the anchor at = {t, p, i}; default d.pts[k] = at
 //   create(pts, env)?         anchors from the placed points; default as placed
+//   coords(d)?                settings fields [{label, k, p, t}]: anchor k's price and/or time; default all of both
+//   normalize(d, env)?        keep anchors valid after typed coordinates
+//   axis?                     'price' | 'time': which axis labels the anchors get; default both
 // env = { round(price), tick, indexOf(t), timeOf(i), priceAt(y) }.
 import { distToSegment, extend, FIB_LEVELS, fibPrice, fmtSpan } from './geometry.js';
 
@@ -90,7 +93,8 @@ const extended = lineTool('EXTENDED LINE', (a, b) => [extend(b, a), extend(a, b)
 const arrow = lineTool('ARROW', (a, b) => [a, b], true);
 
 const hline = {
-  label: 'HORIZONTAL LINE', n: 1,
+  label: 'HORIZONTAL LINE', n: 1, axis: 'price',
+  coords: () => [{ label: 'HARGA', k: 0, p: true, t: false }],
   draw(v, P, d) {
     pen(v, d);
     segment(v.ctx, { x: 0, y: P[0].y }, { x: v.W, y: P[0].y });
@@ -111,7 +115,8 @@ const hray = {
 };
 
 const vline = {
-  label: 'VERTICAL LINE', n: 1,
+  label: 'VERTICAL LINE', n: 1, axis: 'time',
+  coords: () => [{ label: 'WAKTU', k: 0, p: false, t: true }],
   draw(v, P, d) {
     pen(v, d);
     segment(v.ctx, { x: P[0].x, y: 0 }, { x: P[0].x, y: v.H });
@@ -168,6 +173,9 @@ const channel = {
     else if (k === 1) d.pts = [a, { t: at.t, p: at.p }, c];
     else d.pts = [a, b, { t: a.t, p: env.round(a.p + at.p - (a.p + b.p) / 2) }]; // mid handle sets the offset
   },
+  // #3 is the parallel line's price at #1's time.
+  coords: () => [{ label: '#1', k: 0, p: true, t: true }, { label: '#2', k: 1, p: true, t: true }, { label: '#3', k: 2, p: true, t: false }],
+  normalize(d) { d.pts[2].t = d.pts[0].t; },
 };
 
 // ---------------------------------------------------------------- fibonacci, shapes, text
@@ -308,6 +316,15 @@ function position(side) {
       else if (k === 'sl') sl.p = up > 0 ? Math.min(at.p, env.round(e.p - env.tick)) : Math.max(at.p, env.round(e.p + env.tick));
       else if (k === 'width') tp.t = sl.t = env.timeOf(Math.max(Math.floor(env.indexOf(e.t)) + 1, at.i));
     },
+    coords: () => [
+      { label: 'ENTRY', k: 0, p: true, t: true }, { label: 'TARGET', k: 1, p: true, t: true }, { label: 'STOP', k: 2, p: true, t: false },
+    ],
+    normalize(d, env) {
+      const [, tp, sl] = d.pts;
+      this.drag(d, 'tp', { p: tp.p }, env);
+      this.drag(d, 'sl', { p: sl.p }, env);
+      this.drag(d, 'width', { i: Math.round(env.indexOf(tp.t)) }, env);
+    },
   };
 }
 
@@ -318,3 +335,15 @@ export const TOOLS = {
   long: position('long'),
   short: position('short'),
 };
+
+// Settings dialog: the coordinate fields of d, and applying the typed values (one {p?, t?} per field; blank or
+// non-numbers keep the anchor's value).
+export const coordsOf = (d) => TOOLS[d.tool].coords?.(d) ?? d.pts.map((_, k) => ({ label: `#${k + 1}`, k, p: true, t: true }));
+export function applyCoords(d, values, env) {
+  coordsOf(d).forEach((f, n) => {
+    const v = values[n] ?? {};
+    if (f.p && Number.isFinite(v.p)) d.pts[f.k].p = env.round(v.p);
+    if (f.t && Number.isFinite(v.t)) d.pts[f.k].t = v.t;
+  });
+  TOOLS[d.tool].normalize?.(d, env);
+}

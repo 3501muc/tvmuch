@@ -10,10 +10,15 @@ untuk perangkat Anda lewat Tailscale. Tidak perlu domain.
   **Alat gambar** di rail kiri (di HP buka lewat **✎ GAMBAR**), seperti TradingView: trend line, ray, extended
   line, arrow, horizontal line/ray, vertical line, parallel channel, fib retracement (0 di titik kedua, 1 di titik
   pertama), rectangle, text, price range, date & price range, long/short position (zona target/stop, % dan
-  risk/reward). Pilih alat lalu klik/tap chart per titik; klik gambar untuk memilih, seret handle atau badannya,
-  bar di atas chart mengubah warna, tebal, garis putus, kunci, hapus. **Magnet** menempelkan titik ke O/H/L/C
-  terdekat (12 px), `Shift` mengunci garis ke 45°. Rail juga punya kunci semua, sembunyikan semua, undo/redo
-  (`Ctrl+Z` / `Ctrl+Y`), hapus semua. `Delete` menghapus gambar terpilih, `Esc` batal. Disimpan per simbol, ikut
+  risk/reward). Pilih alat lalu klik/tap chart per titik. Dengan mouse, titik jatuh saat tombol ditekan dan chart
+  tidak ikut bergeser; waktu menempel ke tengah bar. Arahkan mouse ke gambar untuk melihat handle-nya, seret handle
+  atau badannya, `Ctrl`+seret badan membuat salinan. Gambar terpilih menandai harga dan waktunya di sumbu. Bar di atas
+  chart mengubah warna, tebal, garis putus, kunci, hapus; ⚙ atau **dobel klik gambar** membuka setting (gaya, teks,
+  koordinat harga + waktu). **Magnet** 3 mode: mati, lemah (O/H/L/C dalam 50 px), kuat (selalu); tahan `Ctrl` untuk
+  membalik (mati jadi kuat, lemah/kuat jadi mati). `Shift` saat menaruh titik atau menyeret handle mengunci garis ke
+  0/45/90°, saat menyeret badan mengunci ke satu sumbu. Panah menggeser gambar terpilih 1 bar / 1 tick. Rail juga punya
+  kunci semua, sembunyikan semua, undo/redo (`Ctrl+Z` / `Ctrl+Y`), hapus semua. `Delete` menghapus gambar terpilih,
+  `Esc` batal. Perilaku TradingView yang ditiru dan bedanya: [docs/drawings-tradingview.md](docs/drawings-tradingview.md). Disimpan per simbol, ikut
   pindah antar timeframe; posisi long/short lama ikut terbawa. Setelah `LOGIN`, gambar tersinkron lewat server
   (`/api/drawings`), jadi laptop dan iPhone melihat gambar yang sama.
   Indikator dihitung di browser: SMA 20, EMA 50, Bollinger 20/2, RSI 14, MACD 12/26/9, plus order flow
@@ -267,6 +272,8 @@ Tes aturan Imbalance Levels, geometri alat gambar, dan merge sinkron gambar (tan
 - **Gambar tersinkron hanya setelah `LOGIN`.** Tanpa token, gambar disimpan di browser ini saja dan diunggah
   saat login berikutnya. Perangkat lain menerima perubahan dalam ±30 detik (atau saat tab dibuka lagi). Gambar
   yang sama diubah di dua perangkat: yang tersinkron terakhir menang. Undo/redo hanya selama halaman terbuka. Alat v1 belum termasuk brush, pitchfork, Gann, pola, dan Elliott.
+  Belum ada juga menu klik kanan, pilih banyak gambar, copy-paste, ukur cepat `Shift`+klik, mode gambar berulang,
+  dan tab Visibility per timeframe.
 - **Belum ada compare, multi-chart, dan Pine.**
 - **Celah panjang.** Kalau app mati lebih dari ±20.000 bar, hanya 1.000 bar terbaru yang diisi ulang.
 

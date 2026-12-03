@@ -62,7 +62,7 @@ chart.setSettings(indicatorSettings);
 chart.setIndicators(store.get('indicators', ['sma20']));
 chart.setMode(store.get('chartMode', 'candle'));
 chart.setRowSize(store.get('rowSize', 'auto'));
-const drawUi = createDrawingUi({ rail: $('#rail'), bar: $('#draw-bar'), drawings: chart.drawings, print });
+const drawUi = createDrawingUi({ rail: $('#rail'), bar: $('#draw-bar'), dialog: $('#draw-dlg'), drawings: chart.drawings, print });
 let railShown = store.get('drawRail', matchMedia('(min-width: 761px)').matches); // phones: open with ✎ GAMBAR
 $('#rail').hidden = !railShown;
 
@@ -1056,6 +1056,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && chart.drawings.cancel()) return;
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
   if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && chart.drawings.removeSelected()) {
+    e.preventDefault();
+    return;
+  }
+  // Arrows move the selected drawing: one bar left/right, one tick up/down (TradingView).
+  const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (nudge && !typing && chart.drawings.nudge(...nudge)) {
     e.preventDefault();
     return;
   }

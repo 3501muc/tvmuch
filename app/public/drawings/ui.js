@@ -1,6 +1,7 @@
-// Drawing UI: the left tool rail (TradingView layout) and the floating style bar of the selected drawing.
+// Drawing UI: the left tool rail (TradingView layout), the floating style bar of the selected drawing and its
+// settings dialog (double click, or the gear on the bar): style, text and coordinates.
 import { el } from '../lib.js';
-import { TOOLS, COLORS, DASHES } from './tools.js';
+import { TOOLS, COLORS, DASHES, coordsOf, applyCoords } from './tools.js';
 
 const RAIL = [
   ['trend', 'ray', 'extended', 'arrow', 'hline', 'hray', 'vline', 'channel'],
@@ -34,8 +35,18 @@ const ICONS = {
   undo: '<path d="M6 4L2 8l4 4M2 8h9a4 4 0 010 8H8"/>',
   redo: '<path d="M12 4l4 4-4 4M16 8H7a4 4 0 000 8h3"/>',
   trash: '<path d="M3 5h12M7 5V3h4v2M5 5l1 10h6l1-10"/>',
+  gear: '<circle cx="9" cy="9" r="2.5"/><path d="M9 1.5v3M9 13.5v3M1.5 9h3M13.5 9h3M3.7 3.7l2.1 2.1M12.2 12.2l2.1 2.1M3.7 14.3l2.1-2.1M12.2 5.8l2.1-2.1"/>',
 };
 const DASH_LABEL = { solid: '───', dash: '- - -', dot: '·····' };
+const MAGNET = [ // off -> weak -> strong
+  [null, 'MAGNET MATI (TAHAN CTRL = MAGNET KUAT)'],
+  ['weak', 'MAGNET LEMAH: TEMPEL KE O/H/L/C ≤ 50 PX (TAHAN CTRL = MATI)'],
+  ['strong', 'MAGNET KUAT: SELALU TEMPEL KE O/H/L/C (TAHAN CTRL = MATI)'],
+];
+
+// datetime-local value (local time, minutes) <-> ms
+const localInput = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+const fromLocalInput = (s) => (s ? new Date(s).getTime() : NaN);
 
 function iconButton(icon, title, onclick, { on = false, disabled = false, cls = '' } = {}) {
   const b = el('button', [on ? 'on' : '', cls].filter(Boolean).join(' '));
@@ -49,13 +60,96 @@ function iconButton(icon, title, onclick, { on = false, disabled = false, cls = 
   return b;
 }
 
-export function createDrawingUi({ rail, bar, drawings, print }) {
+export function createDrawingUi({ rail, bar, dialog, drawings, print }) {
   function pick(id) {
     drawings.setTool(id);
     if (!drawings.tool()) return;
     const n = TOOLS[id].n;
-    print(`${TOOLS[id].label}: ${n === 1 ? 'KLIK CHART' : `KLIK ${n} TITIK DI CHART`} · ESC BATAL`);
+    print(`${TOOLS[id].label}: ${n === 1 ? 'KLIK CHART' : `KLIK ${n} TITIK DI CHART · SHIFT 45°`} · CTRL MAGNET · ESC BATAL`);
   }
+
+  // ---------------------------------------------------------------- settings dialog
+  // Keys typed here stay here (no Delete of the drawing, no arrow nudges); Esc still closes it.
+  dialog.addEventListener('keydown', (e) => e.stopPropagation());
+
+  function select(options, value) {
+    const s = el('select');
+    for (const [v, text] of options) {
+      const o = el('option', '', text);
+      o.value = String(v);
+      o.selected = String(v) === String(value);
+      s.append(o);
+    }
+    return s;
+  }
+
+  function openSettings(d) {
+    const tool = TOOLS[d.tool];
+    const form = el('form', 'pop-form');
+    const row = (label, ...inputs) => {
+      const box = el('div', 'dlg-inputs');
+      box.append(...inputs);
+      form.append(el('span', 'dim', label), box);
+    };
+    let color = d.style.color;
+    let width = null;
+    let dash = null;
+    let text = null;
+    if (tool.styled !== false) {
+      const swatches = COLORS.map((c) => {
+        const b = el('button', `swatch${c === color ? ' on' : ''}`);
+        b.type = 'button';
+        b.title = c;
+        b.setAttribute('aria-label', `Warna ${c}`);
+        b.style.background = c;
+        b.onclick = () => { color = c; swatches.forEach((s) => s.classList.toggle('on', s === b)); };
+        return b;
+      });
+      row('WARNA', ...swatches);
+      width = select([1, 2, 3, 4].map((w) => [w, tool.text ? `UKURAN ${w}` : `${w}PX`]), d.style.width);
+      row(tool.text ? 'UKURAN' : 'TEBAL', width);
+      if (!tool.text) {
+        dash = select(DASHES.map((v) => [v, DASH_LABEL[v]]), d.style.dash);
+        row('GARIS', dash);
+      }
+    }
+    if (tool.text) {
+      text = el('input');
+      text.value = d.text;
+      text.maxLength = 200;
+      row('TEKS', text);
+    }
+    form.append(el('div', 'pop-title dlg-wide', 'KOORDINAT (HARGA · WAKTU LOKAL)'));
+    const fields = coordsOf(d).map((f) => {
+      const pt = d.pts[f.k];
+      const price = f.p ? el('input') : null;
+      if (price) { price.type = 'number'; price.step = 'any'; price.value = String(pt.p); price.setAttribute('aria-label', `${f.label} harga`); }
+      const time = f.t ? el('input') : null;
+      if (time) { time.type = 'datetime-local'; time.value = localInput(pt.t); time.setAttribute('aria-label', `${f.label} waktu`); }
+      row(f.label, ...[price, time].filter(Boolean));
+      return { price, time };
+    });
+    const cancel = el('button', '', 'BATAL');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+    const ok = el('button', '', 'OK');
+    const buttons = el('div', 'dlg-buttons dlg-wide');
+    buttons.append(cancel, ok);
+    form.append(buttons);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const values = fields.map(({ price, time }) => ({ p: price ? parseFloat(price.value) : NaN, t: time ? fromLocalInput(time.value) : NaN }));
+      drawings.edit((x) => {
+        if (tool.styled !== false) x.style = { ...x.style, color, width: Number(width.value), ...(dash ? { dash: dash.value } : {}) };
+        if (text?.value.trim()) x.text = text.value.trim();
+        applyCoords(x, values, drawings.env);
+      });
+      dialog.close();
+    };
+    dialog.replaceChildren(el('div', 'pop-title', tool.label), form);
+    dialog.showModal();
+  }
+  drawings.onSettings(openSettings);
 
   function renderRail() {
     const active = drawings.tool();
@@ -67,7 +161,12 @@ export function createDrawingUi({ rail, bar, drawings, print }) {
         on: active === id, cls: id === 'long' ? 'up' : id === 'short' ? 'down' : '',
       }))]),
       sep(),
-      iconButton('magnet', 'MAGNET: TEMPEL KE O/H/L/C', () => drawings.setPref('magnet', !prefs.magnet), { on: prefs.magnet }),
+      (() => {
+        const n = Math.max(0, MAGNET.findIndex(([m]) => m === prefs.magnet));
+        return iconButton('magnet', MAGNET[n][1], () => drawings.setPref('magnet', MAGNET[(n + 1) % MAGNET.length][0]), {
+          on: Boolean(prefs.magnet), cls: prefs.magnet === 'strong' ? 'strong' : '',
+        });
+      })(),
       iconButton('lock', 'KUNCI SEMUA GAMBAR', () => drawings.setPref('locked', !prefs.locked), { on: prefs.locked }),
       iconButton('eye', 'SEMBUNYIKAN SEMUA GAMBAR', () => drawings.setPref('hidden', !prefs.hidden), { on: prefs.hidden }),
       sep(),
@@ -121,6 +220,7 @@ export function createDrawingUi({ rail, bar, drawings, print }) {
       if (d.text === 'TEKS' && matchMedia('(pointer: fine)').matches) queueMicrotask(() => { input.focus(); input.select(); });
     }
     items.push(
+      iconButton('gear', 'SETTING (DOBEL KLIK GAMBAR)', () => openSettings(d)),
       iconButton('lock', d.locked ? 'BUKA KUNCI' : 'KUNCI', () => drawings.edit((x) => { x.locked = !x.locked; }), { on: Boolean(d.locked) }),
       iconButton('trash', 'HAPUS (DEL)', () => drawings.removeSelected()),
     );

@@ -248,6 +248,36 @@ a { color: inherit; }
   background: var(--bg);
   caret-color: var(--bright);
 }
+.rail button.strong { box-shadow: inset 0 0 0 2px var(--bright); } /* magnet: strong */
+
+/* drawing settings dialog */
+.dlg {
+  width: min(440px, calc(100% - 24px));
+  max-height: 85vh;
+  padding: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+.dlg::backdrop { background: rgba(0, 0, 0, 0.5); }
+.dlg input, .dlg select {
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  outline: 0;
+  background: var(--bg);
+  caret-color: var(--bright);
+  color-scheme: dark;
+}
+.dlg input:focus, .dlg select:focus { border-color: var(--dim); }
+.dlg-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.dlg-inputs input[type="number"] { width: 14ch; }
+.dlg .swatch { width: 16px; height: 16px; margin: 0 2px; padding: 0; border: 1px solid var(--line); }
+.dlg .swatch.on { outline: 1px solid var(--bright); outline-offset: 2px; }
+.dlg-wide { grid-column: 1 / -1; }
+.dlg-buttons { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* ------------------------------------------------------------ output + command line */
 

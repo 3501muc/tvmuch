@@ -1,11 +1,14 @@
-// Drawing tools on the price pane: one series primitive paints the current symbol's drawings; pointer handling
-// places them (one click or tap per anchor), selects, and drags a handle or the whole drawing (chart panning
-// is off during a drag); snapshots give undo/redo per symbol. Saved per symbol in this browser, anchored by
-// time so a drawing stays put on every timeframe. When logged in (remote() gives the API), each symbol also syncs
-// with the server after a change, on opening the symbol, on returning to the page and every 30 seconds.
+// Drawing tools on the price pane: one series primitive paints the current symbol's drawings and labels the
+// anchors of the selected one (or the one being placed) on the price and time axes; pointer handling places them,
+// selects, and drags a handle or the whole drawing (chart panning is off during a drag); snapshots give undo/redo
+// per symbol. Mouse works as TradingView (docs/drawings-tradingview.md): an anchor goes down on the press, Shift
+// keeps 45° steps (a whole drawing: one axis), Ctrl flips the magnet, Ctrl+drag clones, a double click opens the
+// settings. Touch: a tap places an anchor and a drag pans. Saved per symbol in this browser, anchored by time so a
+// drawing stays put on every timeframe. When logged in (remote() gives the API), each symbol also syncs with the
+// server after a change, on opening the symbol, on returning to the page and every 30 seconds.
 import { store, fmtPrice, priceFormat } from '../lib.js';
 import { TOOLS, COLORS } from './tools.js';
-import { indexOf, timeOf, magnetPrice, snap45 } from './geometry.js';
+import { indexOf, timeOf, magnetPrice, magnetPx, snap45, lockAxis, fmtAxisTime } from './geometry.js';
 import { canon, diff, isEmpty, merge } from './sync.js';
 
 const HISTORY = 100; // undo steps per symbol
@@ -14,7 +17,12 @@ const SYNC_POLL = 30_000; // pick up other devices' changes
 const HANDLE = 4;    // drawn radius of a handle, px
 const CURSOR = { tp: 'ns-resize', sl: 'ns-resize', width: 'ew-resize', body: 'move' };
 
+const BG = '#060606';
+
 const defaultStyle = (tool) => ({ color: tool === 'fib' ? COLORS[1] : COLORS[0], width: 1, dash: 'solid' });
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+// 'weak' | 'strong' | null; the magnet was on/off before.
+const magnetMode = (v) => (v === true ? 'weak' : v === 'weak' || v === 'strong' ? v : null);
 
 // The long/short tool kept { symbol: [{ id, side, t1, t2, entry, tp, sl }] } under 'positions'.
 export function migratePositions(old) {
@@ -28,13 +36,17 @@ export function migratePositions(old) {
 export function createDrawings({ chart, series, container, state, tfMs, font, onChange, remote = () => null }) {
   const ts = chart.timeScale();
   let all = store.get('drawings', null) ?? migratePositions(store.get('positions', {})); // symbol -> drawings
-  const prefs = { magnet: store.get('drawMagnet', false), locked: store.get('drawLocked', false), hidden: store.get('drawHidden', false) };
+  const prefs = { magnet: magnetMode(store.get('drawMagnet', null)), locked: store.get('drawLocked', false), hidden: store.get('drawHidden', false) };
   let placing = null;  // { tool, pts: anchors placed so far }
   let selected = null; // id
+  let hovered = null;  // id under the mouse: its handles show
   let drag = null;
+  let held = false;    // chart panning off until the pointer is released
   let hover = null;    // mouse position while placing, for the preview
-  let press = null;    // pointer down while placing; released without moving = a click that places an anchor
+  let press = null;    // touch down while placing; released without moving = a tap that places an anchor
   let shift = false;
+  let ctrl = false;
+  let onSettings = () => {};
   let size = { W: 0, H: 0 };
   const stacks = new Map(); // symbol -> { undo: [json], redo: [json] }
 
@@ -145,22 +157,28 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
   }
   const handlesOf = (d, P) => TOOLS[d.tool].handles?.(view, P, d) ?? P.map((q, k) => ({ k, ...q }));
 
-  // Anchor under (x, y): the nearest bar, price on the tick grid or, with the magnet, the bar's O/H/L/C.
-  function anchorAt(x, y, magnet = prefs.magnet) {
+  // Anchor under (x, y): the nearest bar, price on the tick grid or, with the magnet in reach, the bar's O/H/L/C.
+  function anchorAt(x, y, px = magnetPx(prefs.magnet, ctrl)) {
     const logical = ts.coordinateToLogical(x);
     const price = series.coordinateToPrice(y);
     if (logical == null || price == null) return null;
     const i = Math.round(logical);
-    const bar = magnet ? state.bars[i] : null;
-    const p = (bar && magnetPrice(bar, y, view.Y)) ?? env.round(price);
+    const bar = px == null ? null : state.bars[i];
+    const p = (bar && magnetPrice(bar, y, view.Y, px)) ?? env.round(price);
     return { i, t: env.timeOf(i), p, x, y };
   }
 
-  // Shift on a line end: 45° steps from the other end.
+  // x of the bar centre nearest to x.
+  const barX = (x) => {
+    const logical = ts.coordinateToLogical(x);
+    return (logical == null ? null : ts.logicalToCoordinate(Math.round(logical))) ?? x;
+  };
+
+  // Shift on a line end: 45° steps from the other end, on a bar centre (no magnet).
   function constrained(x, y, other) {
     if (!shift || !other) return anchorAt(x, y);
-    const q = snap45({ x: view.X(other.t), y: view.Y(other.p) }, { x, y });
-    return anchorAt(q.x, q.y, false);
+    const q = snap45({ x: view.X(other.t), y: view.Y(other.p) }, { x, y }, barX);
+    return anchorAt(q.x, q.y, null);
   }
 
   // ---------------------------------------------------------------- paint
@@ -169,7 +187,7 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     ctx.setLineDash([]);
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = '#ffc766';
-    ctx.fillStyle = '#060606';
+    ctx.fillStyle = BG;
     for (const h of hs) {
       ctx.beginPath();
       ctx.arc(h.x, h.y, HANDLE, 0, Math.PI * 2);
@@ -192,7 +210,7 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     if (prefs.hidden || !state.bars.length || !state.info) return;
     for (const d of list()) {
       const P = paint(d, ctx);
-      if (P && d.id === selected && !d.locked) paintHandles(ctx, handlesOf(d, P));
+      if (P && (d.id === selected || d.id === hovered) && !d.locked && !prefs.locked) paintHandles(ctx, handlesOf(d, P));
     }
     if (!placing?.pts.length) return;
     const tool = TOOLS[placing.tool];
@@ -206,8 +224,24 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     paintHandles(ctx, placing.pts.map((pt) => ({ x: view.X(pt.t), y: view.Y(pt.p) })));
   }
 
+  // Axis labels for the anchors of the drawing being placed, else the selected one (TradingView shows them).
+  function axisLabels(axis) {
+    if (prefs.hidden || !state.bars.length || !state.info) return [];
+    const d = placing ? { tool: placing.tool, pts: placing.pts, style: defaultStyle(placing.tool) } : find(selected);
+    const only = d && TOOLS[d.tool].axis;
+    if (!d || (only && only !== axis)) return [];
+    const values = [...new Set(d.pts.map((pt) => (axis === 'price' ? pt.p : pt.t)))];
+    return values.map((v) => {
+      const at = axis === 'price' ? view.Y(v) : view.X(v);
+      const text = axis === 'price' ? view.fmt(v) : fmtAxisTime(v);
+      return { coordinate: () => at, text: () => text, textColor: () => BG, backColor: () => d.style.color };
+    }).filter((l) => l.coordinate() != null);
+  }
+
   const primitive = {
     attached({ requestUpdate }) { primitive.requestUpdate = requestUpdate; },
+    priceAxisViews: () => axisLabels('price'),
+    timeAxisViews: () => axisLabels('time'),
     paneViews: () => [{
       renderer: () => ({
         draw: (target) => target.useMediaCoordinateSpace(({ context, mediaSize }) => {
@@ -243,18 +277,20 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
 
   // ---------------------------------------------------------------- pointer
 
-  // A handle of the selected drawing, else the body of the top-most drawing under (x, y).
+  // Under (x, y): a handle of the selected drawing, else, top-most first, a handle or the body of a drawing.
   function hit(x, y, touch) {
     if (prefs.hidden || prefs.locked || !state.bars.length || !state.info) return null;
+    const near = (d, P) => !d.locked && handlesOf(d, P).find((q) => Math.hypot(x - q.x, y - q.y) <= (touch ? 16 : 8));
     const sel = find(selected);
-    const P = sel && !sel.locked && screen(sel);
-    if (P) {
-      const h = handlesOf(sel, P).find((q) => Math.hypot(x - q.x, y - q.y) <= (touch ? 16 : 8));
-      if (h) return { d: sel, k: h.k };
-    }
+    const P = sel && screen(sel);
+    const h = P && near(sel, P);
+    if (h) return { d: sel, k: h.k };
     for (const d of [...list()].reverse()) {
       const Q = screen(d);
-      if (Q && TOOLS[d.tool].hit({ ...view, W: size.W, H: size.H }, Q, d, x, y, touch ? 12 : 6)) return { d, k: 'body' };
+      if (!Q) continue;
+      const q = near(d, Q);
+      if (q) return { d, k: q.k };
+      if (TOOLS[d.tool].hit({ ...view, W: size.W, H: size.H }, Q, d, x, y, touch ? 12 : 6)) return { d, k: 'body' };
     }
     return null;
   }
@@ -263,13 +299,37 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     const r = container.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  const keys = (e) => { shift = e.shiftKey; ctrl = e.ctrlKey || e.metaKey; };
 
-  // Capture phase, before the chart sees the event: grabbing a drawing turns chart panning off for the drag.
+  // This pointer is ours until released: the chart neither sees it nor pans.
+  function grab(e) {
+    held = true;
+    chart.applyOptions({ handleScroll: false, handleScale: false });
+    container.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function letGo(e) {
+    if (!held) return;
+    held = false;
+    chart.applyOptions({ handleScroll: true, handleScale: true });
+    if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);
+  }
+
+  // Capture phase, before the chart sees the event.
   container.addEventListener('pointerdown', (e) => {
-    shift = e.shiftKey;
+    keys(e);
     if (e.button > 0) return;
-    if (placing) { press = { id: e.pointerId, ...point(e) }; return; } // the chart still pans on a drag
     const { x, y } = point(e);
+    if (placing) {
+      if (e.pointerType !== 'mouse') { press = { id: e.pointerId, x, y }; return; } // touch: a tap places, a drag pans
+      const pane = chart.paneSize(0);
+      if (x > pane.width || y > pane.height) return; // the scales keep working
+      grab(e); // mouse: the anchor goes down now, and a drag does not pan
+      hover = { x, y };
+      place(x, y);
+      return;
+    }
     const h = hit(x, y, e.pointerType !== 'mouse');
     if (!h) {
       if (selected) { selected = null; changed(); }
@@ -277,36 +337,52 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     }
     selected = h.d.id;
     if (!h.d.locked) {
-      drag = { d: h.d, k: h.k, x0: x, y0: y, orig: h.d.pts.map((p) => ({ ...p })), before: JSON.stringify(list()) };
-      chart.applyOptions({ handleScroll: false, handleScale: false });
-      container.setPointerCapture(e.pointerId);
+      drag = {
+        d: h.d, k: h.k, x0: x, y0: y, orig: h.d.pts.map((p) => ({ ...p })), before: JSON.stringify(list()),
+        clone: h.k === 'body' && ctrl, // Ctrl+drag: move a copy, the original stays
+      };
     }
-    e.preventDefault();
-    e.stopPropagation();
+    grab(e);
     changed();
   }, { capture: true });
 
+  // The copy for Ctrl+drag, made once the pointer moves.
+  function cloneDragged() {
+    const c = { ...JSON.parse(JSON.stringify(drag.d)), id: newId() };
+    delete c.locked;
+    write(state.symbol, [...list(), c]);
+    drag = { ...drag, d: c, clone: false };
+    selected = c.id;
+  }
+
   container.addEventListener('pointermove', (e) => {
-    shift = e.shiftKey;
+    keys(e);
     const { x, y } = point(e);
     if (!drag) {
       if (placing) {
         hover = e.pointerType === 'mouse' ? { x, y } : null;
         primitive.requestUpdate?.();
-      } else if (e.pointerType === 'mouse') {
+      } else if (e.pointerType === 'mouse' && !held) {
         const h = hit(x, y, false);
         container.style.cursor = h ? CURSOR[h.k] ?? 'pointer' : '';
+        const id = h?.d.id ?? null;
+        if (id !== hovered) { hovered = id; primitive.requestUpdate?.(); }
       }
       return;
     }
     e.preventDefault();
     e.stopPropagation();
+    if (drag.clone) {
+      if (Math.hypot(x - drag.x0, y - drag.y0) < 3) return;
+      cloneDragged();
+    }
     const { d, k, orig } = drag;
     if (k === 'body') {
+      const move = shift ? lockAxis(x - drag.x0, y - drag.y0) : { dx: x - drag.x0, dy: y - drag.y0 };
       const l0 = ts.coordinateToLogical(drag.x0);
-      const l1 = ts.coordinateToLogical(x);
+      const l1 = ts.coordinateToLogical(drag.x0 + move.dx);
       const p0 = series.coordinateToPrice(drag.y0);
-      const p1 = series.coordinateToPrice(y);
+      const p1 = series.coordinateToPrice(drag.y0 + move.dy);
       if (l0 == null || l1 == null || p0 == null || p1 == null) return;
       const di = Math.round(l1 - l0);
       d.pts = orig.map((o) => ({ t: env.timeOf(env.indexOf(o.t) + di), p: env.round(o.p + p1 - p0) }));
@@ -320,31 +396,45 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     primitive.requestUpdate?.();
   }, { capture: true });
 
-  const endDrag = (e) => {
+  function endDrag() {
     if (!drag) return;
     if (JSON.stringify(list()) !== drag.before) {
       remember(drag.before);
       save();
     }
     drag = null;
-    chart.applyOptions({ handleScroll: true, handleScale: true });
-    if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);
     changed();
-  };
-  // Own click detection: the chart drops a second click within 500 ms (its double-click window), which loses
-  // the second point of a quickly placed line.
+  }
+  // Own tap detection on touch: the chart drops a second click within 500 ms (its double-click window), which
+  // loses the second point of a quickly placed line.
   container.addEventListener('pointerup', (e) => {
     if (press?.id === e.pointerId) {
       const { x, y } = point(e);
-      const moved = Math.hypot(x - press.x, y - press.y) > 5; // a pan, not a click
+      const moved = Math.hypot(x - press.x, y - press.y) > 5; // a pan, not a tap
       press = null;
       if (!moved) place(x, y);
       return;
     }
-    endDrag(e);
+    endDrag();
+    letGo(e);
   }, { capture: true });
-  container.addEventListener('pointercancel', (e) => { press = null; endDrag(e); }, { capture: true });
-  container.addEventListener('pointerleave', () => { if (hover) { hover = null; primitive.requestUpdate?.(); } });
+  container.addEventListener('pointercancel', (e) => { press = null; endDrag(); letGo(e); }, { capture: true });
+  container.addEventListener('pointerleave', () => {
+    if (hover && !held) { hover = null; primitive.requestUpdate?.(); }
+    if (hovered && !drag) { hovered = null; primitive.requestUpdate?.(); }
+  });
+  // Double click on a drawing: its settings.
+  container.addEventListener('dblclick', (e) => {
+    if (placing) return;
+    const { x, y } = point(e);
+    const h = hit(x, y, false);
+    if (!h) return;
+    e.preventDefault();
+    e.stopPropagation();
+    selected = h.d.id;
+    changed();
+    onSettings(h.d);
+  }, { capture: true });
 
   function place(x, y) {
     const pane = chart.paneSize(0); // price pane at the top left; not the scales or indicator panes
@@ -356,8 +446,7 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     if (placing.pts.length < tool.n) { changed(); return; }
     const pts = tool.create ? tool.create(placing.pts, env) : placing.pts.map(({ t, p }) => ({ t, p }));
     const d = {
-      id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
-      tool: placing.tool, pts, style: defaultStyle(placing.tool), ...(tool.text ? { text: 'TEKS' } : {}),
+      id: newId(), tool: placing.tool, pts, style: defaultStyle(placing.tool), ...(tool.text ? { text: 'TEKS' } : {}),
     };
     remember();
     setList([...list(), d]);
@@ -376,12 +465,35 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     changed();
   }
 
+  // Change the selected drawing (style, text, lock, coordinates) as one undo step.
+  function edit(fn) {
+    const d = find(selected);
+    if (!d) return;
+    const before = JSON.stringify(list());
+    fn(d);
+    if (JSON.stringify(list()) !== before) {
+      remember(before);
+      save();
+    }
+    changed();
+  }
+
   return {
+    env,
     tool: () => placing?.tool ?? null,
     selected: () => find(selected),
     count: () => list().length,
     prefs: () => ({ ...prefs }),
     setPref,
+    onSettings(fn) { onSettings = fn; },
+    edit,
+    // Arrow keys: move the selected drawing by bars and ticks. False when nothing moves.
+    nudge(bars, ticks) {
+      const d = find(selected);
+      if (!d || d.locked || prefs.locked || prefs.hidden) return false;
+      edit((x) => { x.pts = x.pts.map((o) => ({ t: env.timeOf(env.indexOf(o.t) + bars), p: env.round(o.p + ticks * tick()) })); });
+      return true;
+    },
     canUndo: () => Boolean(stacks.get(state.symbol)?.undo.length),
     canRedo: () => Boolean(stacks.get(state.symbol)?.redo.length),
     undo: () => restore('undo', 'redo'),
@@ -394,18 +506,6 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
       hover = null;
       if (placing && prefs.hidden) setPref('hidden', false);
       if (placing && prefs.locked) setPref('locked', false);
-      changed();
-    },
-    // Change the selected drawing (style, text, lock) as one undo step.
-    edit(fn) {
-      const d = find(selected);
-      if (!d) return;
-      const before = JSON.stringify(list());
-      fn(d);
-      if (JSON.stringify(list()) !== before) {
-        remember(before);
-        save();
-      }
       changed();
     },
     removeSelected() {
@@ -436,6 +536,7 @@ export function createDrawings({ chart, series, container, state, tfMs, font, on
     reset() {
       placing = null;
       selected = null;
+      hovered = null;
       drag = null;
       hover = null;
       primitive.requestUpdate?.();
