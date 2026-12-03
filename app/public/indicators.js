@@ -85,7 +85,8 @@ const DIM = '#8a6a1f';
 // gets its own pane. plots[i] matches calc(closes)[i].
 // draw(data, settings): order-flow overlay painted as drawings instead of series; prints: needs lower-timeframe
 // bars, printBars(settings): chart bars those must cover; inputs: editable settings (see orderflow.js INPUTS);
-// footprint: needs the server's footprint (recorded symbols only); dom: the live order book column (dom.js).
+// footprint: needs the server's footprint (recorded symbols only); dom: the live order book column (dom.js);
+// heat: the live liquidity heatmap of that book (heatmap.js).
 export const INDICATORS = [
   { id: 'sma20', cmd: 'SMA', label: 'SMA 20', overlay: true, plots: [{ color: AMBER }], calc: (c) => [sma(c, 20)] },
   { id: 'ema50', cmd: 'EMA', label: 'EMA 50', overlay: true, plots: [{ color: TEAL }], calc: (c) => [ema(c, 50)] },
@@ -134,6 +135,15 @@ export const INDICATORS = [
     inputs: [
       { key: 'big', label: 'SOROT LEVEL ≥ SIZE (0 = MATI)', def: 0, min: 0 },
       { key: 'width', label: 'LEBAR KOLOM (PX)', def: 160, min: 40, max: 600, int: true },
+    ],
+  },
+  {
+    // Bookmap-style heatmap of the same book, recorded in the browser from the moment it is turned on
+    id: 'heatmap', cmd: 'HEAT', label: 'LIQUIDITY HEATMAP', overlay: true, heat: true,
+    inputs: [
+      { key: 'filter', label: 'FILTER SIZE (AUTO = 10% LEVEL TERBESAR)', def: 'AUTO', options: ['AUTO', 'KOIN', 'USD'] },
+      { key: 'minCoin', label: 'MIN SIZE KOIN (FILTER KOIN)', def: 10, min: 0 },
+      { key: 'minUsd', label: 'MIN NILAI USD (FILTER USD)', def: 500_000, min: 0 },
     ],
   },
 ];

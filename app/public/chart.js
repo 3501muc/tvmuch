@@ -5,6 +5,7 @@ import { TF_MS, printTf } from './orderflow.js';
 import { createDrawings } from './drawings/index.js';
 import { FootprintLayer } from './footprint.js';
 import { DomLayer, createDepthFeed } from './dom.js';
+import { HeatLayer } from './heatmap.js';
 
 const LWC = window.LightweightCharts;
 const PAGE = 500;
@@ -145,6 +146,8 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
   candles.attachPrimitive(drawings);
   const domLayer = new DomLayer({ font: getComputedStyle(document.body).fontFamily, colors: C });
   candles.attachPrimitive(domLayer); // under the user's drawings
+  const heatLayer = new HeatLayer({ font: getComputedStyle(document.body).fontFamily, colors: C, state, tfMs: TF_MS });
+  candles.attachPrimitive(heatLayer); // paints under the candles (zOrder bottom)
   const userDrawings = createDrawings({
     chart, series: candles, container, state, tfMs: TF_MS,
     font: getComputedStyle(document.body).fontFamily, onChange: onDrawingsChange, remote: drawingRemote,
@@ -159,7 +162,7 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
     plots = [];
     let nextPane = 1;
     for (const ind of INDICATORS) {
-      if (!enabled.has(ind.id) || ind.draw || ind.dom) continue;
+      if (!enabled.has(ind.id) || ind.draw || ind.dom || ind.heat) continue;
       const pane = ind.overlay ? 0 : nextPane++;
       ind.plots.forEach((def, index) => {
         const series = def.histogram
@@ -323,15 +326,17 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
 
   // ---------------------------------------------------------------- DOM (live order book, public/dom.js)
 
-  let depth = null; // feed of the shown symbol while DOM is on
+  let depth = null; // feed of the shown symbol while DOM or the heatmap is on (one feed for both)
 
   function syncDom() {
-    const ind = INDICATORS.find((i) => i.id === 'dom');
-    const on = enabled.has('dom') && state.symbol;
-    if (depth && (!on || depth.symbol !== state.symbol)) { depth.stop(); depth = null; }
-    if (on && !depth) depth = createDepthFeed(state.symbol, () => domLayer.update());
-    Object.assign(domLayer, { feed: depth, info: state.info, settings: values(ind) });
+    const on = (id) => Boolean(enabled.has(id) && state.symbol);
+    const need = on('dom') || on('heatmap');
+    if (depth && (!need || depth.symbol !== state.symbol)) { depth.stop(); depth = null; }
+    if (need && !depth) depth = createDepthFeed(state.symbol, () => { if (domLayer.feed) domLayer.update(); });
+    const ind = (id) => INDICATORS.find((i) => i.id === id);
+    Object.assign(domLayer, { feed: on('dom') ? depth : null, info: state.info, settings: values(ind('dom')) });
     domLayer.update();
+    heatLayer.set(on('heatmap') ? depth : null, state.info, values(ind('heatmap')));
   }
 
   // ---------------------------------------------------------------- footprint
@@ -444,7 +449,7 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
     hovering = Boolean(c);
     showLegend(c ? { ...c, volume: p.seriesData.get(volume)?.value ?? 0 } : state.bars.at(-1));
     domLayer.hover = p.point ?? null;
-    if (depth) domLayer.update();
+    if (domLayer.feed) domLayer.update();
   });
 
   function render() {

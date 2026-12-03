@@ -86,7 +86,7 @@ export function rowTicks(pxPerTick, minPx = MIN_ROW_PX) {
   }
 }
 
-const fmtSize = (v) => (v >= 1000 ? fmtCompact(v) : String(Number(v.toPrecision(3))));
+export const fmtSize = (v) => (v >= 1000 ? fmtCompact(v) : String(Number(v.toPrecision(3))));
 const two = (n, w = 2) => String(n).padStart(w, '0');
 const fmtTime = (ms) => {
   const d = new Date(ms);

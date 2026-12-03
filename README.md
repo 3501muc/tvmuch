@@ -46,6 +46,11 @@ untuk perangkat Anda lewat Tailscale. Tidak perlu domain.
   (spot 5000 level, perp 1000 level per sisi) dan sinkron ulang kalau ada update yang hilang. Level yang terlalu
   tipis digabung per 1-2-5 tick. Arahkan mouse ke bar untuk harga, size, dan jam update terakhir. SET: sorot level
   ≥ size (satuan koin dasar) dan lebar kolom.
+  **LIQUIDITY HEATMAP** (`HEAT`): book yang sama direkam tiap detik dan digambar di belakang candle seperti
+  Bookmap: makin terang makin tebal size di harga itu (relatif ke level tertebal yang tampak). DOM dan heatmap
+  memakai satu koneksi. SET filter: **AUTO** (10% level terbesar di book saat itu), **KOIN** (size ≥ N koin dasar,
+  mis. BTC), atau **USD** (harga × size ≥ N dolar). Ambang yang dipakai tertulis di kiri atas pane. Kolom DOM
+  menutupi heatmap di tepi kanan; geser chart ke kiri untuk memberi ruang.
 - **F2 SCREEN**: semua pair per quote asset (USDT, IDR, …), urut per kolom, filter, volume minimum.
 - **F3 ALERT**: alert harga sekali-picu, alert sentuh zona Imbalance (`IMB`) dan alert Absorption (`ABS`) + notifikasi push ke iPhone dan
   laptop (Telegram opsional).
@@ -212,7 +217,7 @@ $env:PGHOST="localhost"; $env:PGUSER="postgres"; $env:PGPASSWORD="..."; $env:PGD
 node src/index.js
 ```
 Buka http://localhost:3000. Push notification juga jalan di `localhost` pada Chrome/Edge.
-Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, dan order book DOM (tanpa database): `npm test` di folder `app`.
+Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, order book DOM, dan filter heatmap (tanpa database): `npm test` di folder `app`.
 
 ## Konfigurasi
 
@@ -285,6 +290,10 @@ Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, dan ord
   cuma melaporkan level yang berubah, jadi bagian itu tidak digambar; harga keluar rentang memicu snapshot baru.
   Tidak ada data per order (MBO), jumlah order, atau riwayat DOM. Saat koneksi ke Binance putus atau sinkron
   ulang, kolom hanya menulis `DOM: SINKRON…` sampai book lengkap lagi.
+- **Heatmap hanya sejak dinyalakan.** Binance tidak menyimpan riwayat order book, jadi heatmap mulai kosong saat
+  indikator dinyalakan, simbol diganti, atau filter diubah, dan hilang saat halaman di-reload. Rentang harganya sama
+  dengan DOM (snapshot). Saat sinkron ulang atau tab di latar belakang, heatmap berlubang (tidak diisi tebakan).
+  Riwayat dibatasi ±3 juta level; yang tertua dibuang dulu.
 - **Belum ada compare, multi-chart, dan Pine.**
 - **Celah panjang.** Kalau app mati lebih dari ±20.000 bar, hanya 1.000 bar terbaru yang diisi ulang.
 
