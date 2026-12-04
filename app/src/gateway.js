@@ -3,9 +3,10 @@
 //
 // Client -> server: {op:"sub"|"unsub", symbol, tf}   chart bars
 //                   {op:"sub"|"unsub", symbol, tf, kind:"footprint"}  open footprint bar of a recorded symbol
+//                   {op:"sub"|"unsub", symbol, kind:"depth"}  bucketed order book of a recorded symbol (src/depth.js)
 //                   {op:"quotes", symbols:[...]}      replaces the client's quote list
 // Server -> client: {type:"bar", symbol, tf, bar}, {type:"footprint", symbol, tf, bar}, {type:"quote", data},
-//                   {type:"quotes", data:[...]}
+//                   {type:"quotes", data:[...]}, {type:"depth", data} (on subscribe, then once a second)
 import { WebSocketServer } from 'ws';
 import { klineStream, tickerStream } from './binance.js';
 
@@ -14,12 +15,13 @@ const MAX_QUOTES_PER_CLIENT = 100;
 const SNAPSHOT_MAX_AGE_MS = 10_000;
 const MAX_BUFFERED_BYTES = 1_000_000; // skip updates for clients that cannot keep up
 
-export function createGateway(server, { stream, isValidPair, isSymbol, quotes, isFootprint }) {
+export function createGateway(server, { stream, isValidPair, isSymbol, quotes, isFootprint, isDepth, depthBook }) {
   // Footprint bars are large and repetitive JSON; per-message deflate shrinks them ~10x.
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024, perMessageDeflate: { threshold: 1024 } });
   const chartSubs = new Map(); // "SYMBOL|tf" -> Set<WebSocket>
   const fpSubs = new Map();    // "SYMBOL|tf" -> Set<WebSocket> (recorded symbols only; no Binance stream to hold)
   const quoteSubs = new Map(); // SYMBOL -> Set<WebSocket>
+  const depthSubs = new Map(); // SYMBOL -> Set<WebSocket> (recorded symbols only; the recorder holds its own stream)
   const held = new Set();      // Binance streams this gateway holds a reference on
 
   const send = (ws, msg) => {
@@ -52,6 +54,7 @@ export function createGateway(server, { stream, isValidPair, isSymbol, quotes, i
     const charts = new Set(); // "SYMBOL|tf"
     const watched = new Set(); // SYMBOL
     const footprints = new Set(); // "SYMBOL|tf"
+    const depths = new Set(); // SYMBOL
 
     ws.on('message', (raw) => {
       let m;
@@ -67,6 +70,21 @@ export function createGateway(server, { stream, isValidPair, isSymbol, quotes, i
         } else if (m.op === 'unsub' && footprints.delete(key)) {
           fpSubs.get(key)?.delete(ws);
           if (!fpSubs.get(key)?.size) fpSubs.delete(key);
+        }
+        return;
+      }
+
+      if ((m?.op === 'sub' || m?.op === 'unsub') && m.kind === 'depth') {
+        if (!isDepth(m.symbol)) return;
+        if (m.op === 'sub' && !depths.has(m.symbol) && depths.size < MAX_CHARTS_PER_CLIENT) {
+          depths.add(m.symbol);
+          if (!depthSubs.has(m.symbol)) depthSubs.set(m.symbol, new Set());
+          depthSubs.get(m.symbol).add(ws);
+          const book = depthBook(m.symbol); // null until the first sync
+          if (book) send(ws, JSON.stringify({ type: 'depth', data: book }));
+        } else if (m.op === 'unsub' && depths.delete(m.symbol)) {
+          depthSubs.get(m.symbol)?.delete(ws);
+          if (!depthSubs.get(m.symbol)?.size) depthSubs.delete(m.symbol);
         }
         return;
       }
@@ -113,6 +131,10 @@ export function createGateway(server, { stream, isValidPair, isSymbol, quotes, i
         fpSubs.get(key)?.delete(ws);
         if (!fpSubs.get(key)?.size) fpSubs.delete(key);
       }
+      for (const sym of depths) {
+        depthSubs.get(sym)?.delete(ws);
+        if (!depthSubs.get(sym)?.size) depthSubs.delete(sym);
+      }
     });
   });
 
@@ -121,5 +143,7 @@ export function createGateway(server, { stream, isValidPair, isSymbol, quotes, i
     footprintKeys: () => [...fpSubs.keys()],
     footprint: (symbol, tf, bar) => fanout(fpSubs.get(`${symbol}|${tf}`), { type: 'footprint', symbol, tf, bar }),
     quote: (q) => fanout(quoteSubs.get(q.symbol), { type: 'quote', data: q }),
+    depthSymbols: () => [...depthSubs.keys()],
+    depth: (symbol, data) => fanout(depthSubs.get(symbol), { type: 'depth', data }),
   };
 }

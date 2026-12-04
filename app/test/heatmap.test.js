@@ -1,8 +1,8 @@
 // Liquidity heatmap: the size filter applied to each book sample, and the screen columns built from the samples.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bookFromSnapshot, applyDepth } from '../public/dom.js';
-import { heatLevels, heatColumns } from '../public/heatmap.js';
+import { bookFromSnapshot, bookFromBuckets, applyDepth } from '../public/dom.js';
+import { heatLevels, heatColumns, clipMax } from '../public/heatmap.js';
 
 const snap = { lastUpdateId: 1, bids: [['99.0', '5'], ['98.5', '1'], ['98.0', '12']], asks: [['100.0', '2'], ['100.5', '20']] };
 const pairs = (r) => [...r.ticks].map((t, i) => [t, r.sizes[i]]);
@@ -45,4 +45,26 @@ test('columns: samples off screen are skipped', () => {
   const s = (t) => ({ t, ticks: Int32Array.from([1]), sizes: Float32Array.from([1]) });
   const cols = heatColumns([s(0), s(1000), s(2000)], (t) => t / 1000 - 1.5, 1, 3000, 1); // screen 0..1 px
   assert.deepEqual(cols.map((c) => [c.x0, c.x1]), [[-0.5, 0.5], [0.5, 1.5]]);
+});
+
+test('server buckets: one level per bucket, rows of whole buckets', () => {
+  // step 1 = 2 ticks of 0.5: bid bucket 99 holds 99..99.5 (ticks 198-199), ask bucket 101 holds 100.5..101
+  const book = bookFromBuckets({ step: 1, bids: [[99, 5]], asks: [[101, 2]] }, 0.5);
+  const r = heatLevels(book, 0.5, { filter: 'KOIN', minCoin: 1, minUsd: 0 });
+  assert.deepEqual(pairs(r), [[198, 5], [201, 2]]);
+  const cols = heatColumns([{ t: 0, ...r }], (t) => t / 1000, 2, 1000, 100);
+  assert.deepEqual([...cols[0].rows], [[99, 5], [100, 2]]); // the ask row is one tick below its bucket (100..100.5)
+});
+
+test('columns: a stored column lasts its candle (d), never past the next sample; live samples keep the hole limit', () => {
+  const s = (t, d) => ({ t, d, ticks: Int32Array.from([1]), sizes: Float32Array.from([1]) });
+  const samples = [s(0, 60_000), s(60_000, 60_000), s(150_000)]; // two stored 1m columns, then a live sample
+  const cols = heatColumns(samples, (t) => t / 1000, 1, 160_000, 1000);
+  assert.deepEqual(cols.map((c) => [c.x0, c.x1]), [[0, 60], [60, 120], [150, 153]]); // 120..150: nothing known
+});
+
+test('colour scale: clipped at the 98th percentile, so one wall does not flatten the rest', () => {
+  assert.equal(clipMax([...Array(99).fill(1), 1000]), 1);
+  assert.equal(clipMax([3]), 3);
+  assert.equal(clipMax([]), 0);
 });

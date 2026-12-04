@@ -1,6 +1,8 @@
 // Live liquidity heatmap, like Bookmap: the resting size at each price over time, drawn under the candles. It is
-// built from the same Level 2 book as the DOM column (dom.js). Binance keeps no order book history, so the map
-// starts when the indicator is turned on (or the symbol or the filter changes) and is gone after a reload.
+// built from the same Level 2 book as the DOM column (dom.js); for symbols the server records, that is the full
+// book in price buckets, and the map starts with the server's stored history: one column per candle, the book at
+// its close (src/depth.js). Binance keeps no order book history, so for other symbols the map starts when the
+// indicator is turned on (or the symbol or the filter changes) and is gone after a reload.
 import { rowTicks, fmtSize } from './dom.js';
 import { indexOf } from './drawings/geometry.js';
 import { fmtCompact } from './lib.js';
@@ -9,6 +11,7 @@ const SAMPLE_MS = 1000;       // one book sample per second
 const HOLE_SAMPLES = 3;       // a sample lasts until the next one, at most this many periods (resync, hidden tab)
 const MAX_POINTS = 3_000_000; // levels kept over all samples (~24 MB); the oldest samples go first
 const AUTO_SHARE = 0.1;       // AUTO keeps the largest 10% of the book's levels
+const HISTORY_CANDLES = 300;  // stored columns loaded for the server book
 
 // Levels of the book passing the size filter, as tick indices and sizes. Only the snapshot span is complete (see
 // dom.js), so nothing outside it is kept. min: the size threshold (KOIN, AUTO); null for USD.
@@ -25,14 +28,15 @@ export function heatLevels(book, tick, s) {
 }
 
 // Screen columns: samples less than 1 px apart share a column and each row (k ticks) keeps its largest size.
-// x(t): screen x of time t (ms). rows: row index (tick / k, rounded down) -> size.
+// x(t): screen x of time t (ms). rows: row index (tick / k, rounded down) -> size. A stored column lasts its
+// candle (d); a live sample lasts until the next one, at most HOLE_SAMPLES periods.
 export function heatColumns(samples, x, k, now, width) {
   const cols = [];
   let col = null;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     const x0 = x(s.t);
-    const x1 = x(Math.min(samples[i + 1]?.t ?? now, s.t + HOLE_SAMPLES * SAMPLE_MS));
+    const x1 = x(Math.min(samples[i + 1]?.t ?? now, s.t + (s.d ?? HOLE_SAMPLES * SAMPLE_MS)));
     if (x0 == null || x1 == null || x1 < 0 || x0 > width) continue;
     if (!col || x0 - col.x0 >= 1 || x0 > col.x1) {
       col = { x0, x1, rows: new Map() };
@@ -57,7 +61,13 @@ function rowSums(s, k) {
   return s;
 }
 
-// Thin (dark teal) to thick (amber, then pale): square root of the size over the largest one in view.
+// Colour scale top: the 98th percentile of the sizes in view, so one giant wall does not flatten the rest.
+export function clipMax(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.ceil(sorted.length * 0.98) - 1] ?? 0;
+}
+
+// Thin (dark teal) to thick (amber, then pale): square root of the size over the clipped top (clipMax).
 const STOPS = [[16, 58, 68], [232, 169, 58], [255, 244, 214]];
 const PALETTE = Array.from({ length: 32 }, (_, i) => {
   const f = (i / 31) * (STOPS.length - 1);
@@ -70,9 +80,10 @@ export class HeatLayer {
   feed = null;
   info = null;
   settings = null;
-  samples = []; // { t, ticks, sizes, min }
+  samples = []; // { t, ticks, sizes, min }, plus d (candle length) for stored columns
   points = 0;
   timer = null;
+  historyKey = null; // symbol|tf|settings of the stored columns in samples
   cache = null; // rectangles of the last frame, reused while nothing moved (crosshair redraws)
 
   constructor({ font, colors, state, tfMs }) { Object.assign(this, { font, colors, state, tfMs }); }
@@ -92,7 +103,34 @@ export class HeatLayer {
       clearInterval(this.timer);
       this.timer = null;
     }
+    this.loadHistory();
     this.update();
+  }
+
+  // Server book: its stored columns of the chart timeframe go before the live samples. A new timeframe swaps them.
+  async loadHistory() {
+    const key = this.feed?.server ? [this.feed.symbol, this.state.tf, JSON.stringify(this.settings)].join('|') : null;
+    if (key === this.historyKey) return;
+    this.historyKey = key;
+    this.samples = this.samples.filter((s) => !s.d);
+    this.points = this.samples.reduce((n, s) => n + s.ticks.length, 0);
+    if (!key) return;
+    const q = new URLSearchParams({ symbol: this.feed.symbol, tf: this.state.tf, limit: HISTORY_CANDLES, ...this.settings });
+    try {
+      const res = await fetch(`/api/depth/heatmap?${q}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { columns } = await res.json();
+      if (key !== this.historyKey) return;
+      for (const c of columns) {
+        this.samples.push({ t: c.t, d: c.d, ticks: Int32Array.from(c.ticks), sizes: Float32Array.from(c.sizes), min: c.min });
+        this.points += c.ticks.length;
+      }
+      this.samples.sort((a, b) => a.t - b.t);
+      while (this.points > MAX_POINTS) this.points -= this.samples.shift().ticks.length;
+      this.update();
+    } catch (err) {
+      console.error('heatmap history:', err);
+    }
   }
 
   sample() {
@@ -149,10 +187,13 @@ export class HeatLayer {
 
   rects(W, H, tick, top, bot) {
     const pxTick = (H * tick) / (top - bot);
-    const k = rowTicks(pxTick);
+    // Server book: rows of whole buckets (an ask bucket's row starts one tick below it, see bookFromBuckets).
+    const S = Math.round((this.feed.step ?? tick) / tick);
+    const k = S * rowTicks(pxTick * S);
     const cols = heatColumns(this.samples, (t) => this.x(t), k, Date.now(), W);
-    let max = 0;
-    for (const c of cols) for (const v of c.rows.values()) max = Math.max(max, v);
+    const all = [];
+    for (const c of cols) for (const v of c.rows.values()) all.push(v);
+    const max = clipMax(all) || 1;
     const y = (p) => this.series.priceToCoordinate(p);
     const out = [];
     for (const c of cols) {
@@ -160,7 +201,7 @@ export class HeatLayer {
         const yTop = y((r * k + k - 1) * tick) - pxTick / 2;
         const yBot = y(r * k * tick) + pxTick / 2;
         if (yBot < 0 || yTop > H) continue;
-        out.push([c.x0, yTop, Math.max(1, c.x1 - c.x0), Math.max(1, yBot - yTop), PALETTE[Math.round(Math.sqrt(v / max) * 31)]]);
+        out.push([c.x0, yTop, Math.max(1, c.x1 - c.x0), Math.max(1, yBot - yTop), PALETTE[Math.round(Math.sqrt(Math.min(1, v / max)) * 31)]]);
       }
     }
     return out;

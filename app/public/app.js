@@ -56,6 +56,7 @@ const chart = createChartView({
     post: (symbol, changes) => authApi(`/api/drawings?symbol=${encodeURIComponent(symbol)}`, { method: 'POST', body: JSON.stringify(changes) }),
   } : null),
   footprintSymbols: config.footprint ?? [],
+  depthSymbols: config.depth ?? [],
 });
 let indicatorSettings = store.get('indicatorSettings', {}); // id -> { input key: value }, per device
 chart.setSettings(indicatorSettings);
@@ -82,6 +83,7 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === 'bar') chart.onBar(m.symbol, m.tf, m.bar);
     else if (m.type === 'footprint') chart.onFootprint(m.symbol, m.tf, m.bar);
+    else if (m.type === 'depth') chart.onDepth(m.data);
     else if (m.type === 'quote') onQuote(m.data);
     else if (m.type === 'quotes') m.data.forEach(onQuote);
   };

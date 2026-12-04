@@ -4,7 +4,7 @@ import { INDICATORS, inputValues } from './indicators.js';
 import { TF_MS, printTf } from './orderflow.js';
 import { createDrawings } from './drawings/index.js';
 import { FootprintLayer } from './footprint.js';
-import { DomLayer, createDepthFeed } from './dom.js';
+import { DomLayer, createDepthFeed, bookFromBuckets } from './dom.js';
 import { HeatLayer } from './heatmap.js';
 
 const LWC = window.LightweightCharts;
@@ -102,9 +102,10 @@ class Drawings {
   }
 }
 
-export function createChartView({ container, legend, head, subscribe, unsubscribe, onDrawingsChange, drawingRemote, footprintSymbols }) {
+export function createChartView({ container, legend, head, subscribe, unsubscribe, onDrawingsChange, drawingRemote, footprintSymbols, depthSymbols }) {
   const state = { symbol: null, info: null, tf: '1h', bars: [], loading: false, noMore: false };
   const recorded = new Set(footprintSymbols);
+  const depthRecorded = new Set(depthSymbols);
   let mode = 'candle'; // 'candle' | 'footprint'
   let fp = null; // footprint being shown: { key, map, step, oldest, newest, done, busy, again }
   const enabled = new Set();
@@ -328,14 +329,26 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
 
   let depth = null; // feed of the shown symbol while DOM or the heatmap is on (one feed for both)
 
+  // Recorded symbols: the server's full book (src/depth.js) in price buckets, pushed once a second (onDepth).
+  function serverDepthFeed(symbol) {
+    subscribe(symbol, null, 'depth');
+    return { symbol, server: true, book: null, step: null, status: null, stop: () => unsubscribe(symbol, null, 'depth') };
+  }
+
   function syncDom() {
     const on = (id) => Boolean(enabled.has(id) && state.symbol);
     const need = on('dom') || on('heatmap');
     if (depth && (!need || depth.symbol !== state.symbol)) { depth.stop(); depth = null; }
-    if (need && !depth) depth = createDepthFeed(state.symbol, () => { if (domLayer.feed) domLayer.update(); });
+    if (need && !depth) {
+      depth = depthRecorded.has(state.symbol)
+        ? serverDepthFeed(state.symbol)
+        : createDepthFeed(state.symbol, () => { if (domLayer.feed) domLayer.update(); });
+    }
     const ind = (id) => INDICATORS.find((i) => i.id === id);
     Object.assign(domLayer, { feed: on('dom') ? depth : null, info: state.info, settings: values(ind('dom')) });
     domLayer.update();
+    // the newest candles and heatmap columns stay left of the DOM column
+    chart.timeScale().applyOptions({ rightOffsetPixels: on('dom') ? domLayer.settings.width + 8 : 0 });
     heatLayer.set(on('heatmap') ? depth : null, state.info, values(ind('heatmap')));
   }
 
@@ -531,12 +544,16 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
     state,
     drawings: userDrawings,
     select,
-    reload: () => state.info && select(state.info, state.tf),
+    reload() {
+      if (depth?.server) subscribe(depth.symbol, null, 'depth'); // a new socket starts without subscriptions
+      return state.info && select(state.info, state.tf);
+    },
     // After the first WebSocket connect: everything select() asked for before the socket was open.
     resubscribe() {
       if (!state.symbol) return;
       subscribe(state.symbol, state.tf);
       if (fp) subscribe(state.symbol, state.tf, 'footprint');
+      if (depth?.server) subscribe(depth.symbol, null, 'depth');
     },
     mode: () => mode,
     setMode(next) {
@@ -562,6 +579,11 @@ export function createChartView({ container, legend, head, subscribe, unsubscrib
         if (closed) setTimeout(() => refreshFootprintBar(cache, closed), 15_000);
       }
       fpLayer.update();
+    },
+    onDepth(d) {
+      if (!depth?.server || d.symbol !== depth.symbol || !state.info) return;
+      Object.assign(depth, { book: bookFromBuckets(d, Number(state.info.tickSize)), step: d.step, status: d.status });
+      if (domLayer.feed) domLayer.update();
     },
     lastPrice: () => state.bars.at(-1)?.close ?? null,
     enabledIds: () => [...enabled],

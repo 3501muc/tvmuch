@@ -86,10 +86,10 @@ function dense(ts, rows) {
   return bar;
 }
 
-// Price row for the chart: about 1/10,000 of the price, a 1-2-5 number, a multiple of the tick
+// Price row for the chart: about 1/10,000 of the price (factor), a 1-2-5 number, a multiple of the tick
 // (BTC ~60k -> 5, like CoinGlass). Fixed per symbol once chosen.
-function chooseStep(price, tick) {
-  const target = price * 1e-4;
+export function chooseStep(price, tick, factor = 1e-4) {
+  const target = price * factor;
   const e = Math.floor(Math.log10(target));
   let step = 10 ** e;
   for (const m of [2, 5]) if (m * 10 ** e <= target) step = m * 10 ** e;

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as db from './db.js';
 import { createStream, klineStream, tickerStream, tradeStream, marketOf, MAX_KLINES } from './binance.js';
 import { createFootprint, imbalanceSettings } from './footprint.js';
+import { createDepth } from './depth.js';
 import { createImbalanceAlerts } from './imbalance-alerts.js';
 import { createAbsorptionAlerts } from './absorption-alerts.js';
 import { createDrawingSync } from './drawings.js';
@@ -89,6 +90,15 @@ const footprint = createFootprint({
 });
 await footprint.start();
 const tradeStreams = createStream(footprint.symbols().map(tradeStream), { onOpen: () => {}, onTrade: footprint.onTrade });
+// Full order book for the DOM, recorded for DEPTH_SYMBOLS (empty: BTCUSDT and BTCUSDT.P; NONE: off).
+const DEPTH_SYMBOLS = (process.env.DEPTH_SYMBOLS || 'BTCUSDT,BTCUSDT.P')
+  .split(',').map((s) => s.trim().toUpperCase()).filter((s) => s && isSymbol(s));
+const depth = createDepth({
+  symbols: DEPTH_SYMBOLS,
+  getSymbol,
+  staleTtl: Number(process.env.DEPTH_STALE_TTL_HOURS ?? 6) * 3600e3,
+  retentionDays: Number(process.env.DEPTH_RETENTION_DAYS ?? 14),
+});
 imbalanceAlerts = createImbalanceAlerts({ stream, candles, footprint, owner, notify: alerts.notify, tfs: TFS });
 await imbalanceAlerts.load();
 const absorptionAlerts = createAbsorptionAlerts({
@@ -144,7 +154,26 @@ async function handle(req, res) {
   if (p === '/api/config') {
     return sendJson(res, 200, {
       symbols: BASE_SYMBOLS.map(getSymbol), tfs: TFS, owner: owner.enabled, footprint: footprint.symbols(),
+      depth: depth.symbols(),
     });
+  }
+  if (p === '/api/depth/heatmap') {
+    const symbol = q('symbol');
+    const tf = q('tf');
+    if (!depth.recorded(symbol) || !TFS.includes(tf)) throw new HttpError(400, 'symbol not recorded or unknown tf');
+    if (!historyLimiter(clientIp(req))) throw new HttpError(429, 'too many requests');
+    const limit = Math.min(1000, Math.max(1, Number(q('limit')) || 300));
+    const settings = {
+      filter: ['KOIN', 'USD'].includes(q('filter')) ? q('filter') : 'AUTO',
+      minCoin: Math.max(0, Number(q('minCoin')) || 0),
+      minUsd: Math.max(0, Number(q('minUsd')) || 0),
+    };
+    return sendJson(res, 200, await depth.history(symbol, TF_MS[tf], limit, settings));
+  }
+  if (p === '/api/depth/book') {
+    const book = depth.payload(q('symbol'));
+    if (!book) throw new HttpError(404, depth.recorded(q('symbol')) ? 'not synced yet' : 'symbol not recorded');
+    return sendJson(res, 200, book);
   }
   if (p === '/api/footprint') {
     const symbol = q('symbol');
@@ -203,6 +232,7 @@ const server = http.createServer((req, res) => {
 
 gateway = createGateway(server, {
   stream, isValidPair, isSymbol, quotes, isFootprint: (symbol, tf) => footprint.recorded(symbol) && TFS.includes(tf),
+  isDepth: depth.recorded, depthBook: depth.payload,
 });
 
 // Open footprint bars go out at most once a second, only when trades changed them.
@@ -214,12 +244,21 @@ setInterval(() => {
   }
 }, 1000);
 
+// The bucketed order book of each watched recorded symbol, once a second.
+setInterval(() => {
+  for (const symbol of gateway.depthSymbols()) {
+    const book = depth.payload(symbol);
+    if (book) gateway.depth(symbol, book);
+  }
+}, 1000);
+
 // ---------------------------------------------------------------- lifecycle
 
 async function shutdown() {
   console.log('[app] shutting down');
   server.close();
   await candles.flush().catch((err) => console.error('[db] final flush failed:', err.message));
+  await depth.save().catch((err) => console.error('[depth] final save failed:', err.message));
   await db.closeDb();
   process.exit(0);
 }
@@ -229,3 +268,4 @@ process.on('SIGINT', shutdown);
 server.listen(PORT, () => console.log(`[http] listening on :${PORT} (base: ${BASE_SYMBOLS.join(', ')})`));
 stream.start();
 tradeStreams.start();
+depth.start();

@@ -96,6 +96,19 @@ CREATE TABLE IF NOT EXISTS drawings (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (symbol, id)
+);
+-- Full order book of a DEPTH_SYMBOLS symbol (src/depth.js), so a restart does not learn it again.
+CREATE TABLE IF NOT EXISTS depth_state (
+  symbol   text        PRIMARY KEY,
+  saved_at timestamptz NOT NULL,
+  data     bytea       NOT NULL
+);
+-- Heatmap history: the bucketed book of a DEPTH_SYMBOLS symbol at each minute boundary t (epoch ms).
+CREATE TABLE IF NOT EXISTS depth_columns (
+  symbol text   NOT NULL,
+  t      bigint NOT NULL,
+  data   bytea  NOT NULL,
+  PRIMARY KEY (symbol, t)
 )`;
 
 export async function migrate() {
@@ -288,6 +301,44 @@ export async function upsertPushSubscription({ endpoint, p256dh, auth, label }) 
 export async function deletePushSubscription(endpoint) {
   const { rowCount } = await pool.query(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [endpoint]);
   return rowCount > 0;
+}
+
+// ---------------------------------------------------------------- depth
+
+export async function getDepthState(symbol) {
+  const { rows } = await pool.query(`SELECT saved_at, data FROM depth_state WHERE symbol = $1`, [symbol]);
+  return rows[0] ? { savedAt: rows[0].saved_at.getTime(), data: rows[0].data } : null;
+}
+
+export async function saveDepthState(symbol, savedAt, data) {
+  await pool.query(
+    `INSERT INTO depth_state (symbol, saved_at, data) VALUES ($1, to_timestamp($2::float8 / 1000), $3)
+     ON CONFLICT (symbol) DO UPDATE SET saved_at = EXCLUDED.saved_at, data = EXCLUDED.data`,
+    [symbol, savedAt, data],
+  );
+}
+
+// rows: [{ symbol, data }] of one minute boundary t.
+export async function insertDepthColumns(t, rows) {
+  await pool.query(
+    `INSERT INTO depth_columns (symbol, t, data)
+     SELECT symbol, $1, data FROM unnest($2::text[], $3::bytea[]) AS x(symbol, data)
+     ON CONFLICT DO NOTHING`,
+    [t, rows.map((r) => r.symbol), rows.map((r) => r.data)],
+  );
+}
+
+// The newest `limit` columns at a multiple of tfMs (candle closes), oldest first.
+export async function depthColumns(symbol, tfMs, limit) {
+  const { rows } = await pool.query(
+    `SELECT t, data FROM depth_columns WHERE symbol = $1 AND t % $2 = 0 ORDER BY t DESC LIMIT $3`,
+    [symbol, tfMs, limit],
+  );
+  return rows.reverse().map((r) => ({ t: Number(r.t), data: r.data }));
+}
+
+export async function deleteOldDepthColumns(before) {
+  await pool.query(`DELETE FROM depth_columns WHERE t < $1`, [before]);
 }
 
 // ---------------------------------------------------------------- footprint

@@ -42,15 +42,28 @@ untuk perangkat Anda lewat Tailscale. Tidak perlu domain.
   **DOM (LEVEL 2)** (`DOM`): order book live sebagai kolom di kanan pane harga, seperti MBO DOM di ATAS. ATAS
   menggambar satu blok per order kalau feed-nya market-by-order (mis. CME), dan satu blok per harga kalau feed-nya
   Level 2. Binance hanya punya Level 2, jadi tiap bar = total size asli di satu level (hijau bid, merah ask), tanpa
-  jumlah order dan tanpa blok tebakan. Browser mengambil snapshot + stream `@depth@100ms` langsung dari Binance
-  (spot 5000 level, perp 1000 level per sisi) dan sinkron ulang kalau ada update yang hilang. Level yang terlalu
-  tipis digabung per 1-2-5 tick. Arahkan mouse ke bar untuk harga, size, dan jam update terakhir. SET: sorot level
-  ≥ size (satuan koin dasar) dan lebar kolom.
+  jumlah order dan tanpa blok tebakan. Simbol `DEPTH_SYMBOLS` (bawaan BTCUSDT dan BTCUSDT.P) memakai book penuh
+  yang direkam server: server tetap tersambung ke stream `@depth@100ms`, jadi ikut mencatat level jauh dari harga
+  (BTC sampai ±50% lebih, setelah beberapa menit), lalu mengirimnya tiap detik per bucket harga tetap (BTC $10).
+  Kanan atas kolom menulis `DOM SERVER SEJAK jam:menit` (sejak kapan book dipelajari) plus jumlah level stale
+  kalau ada; bagian bar yang stale (belum dikonfirmasi lagi sejak sinkron ulang atau restart server) digambar
+  redup, dan tooltip-nya menulis berapa yang stale. Simbol lain diambil browser langsung dari Binance (snapshot spot 5000 level, perp 1000 level per sisi)
+  dengan label `DOM: RENTANG SNAPSHOT SAJA`, dan sinkron ulang kalau ada update yang hilang. Satu baris = MERGE
+  bucket (book server, BTC 1 = $10) atau MERGE tick (simbol lain); kalau baris jadi lebih tipis dari 3 px saat
+  zoom out, baris itu digabung lagi per 1-2-5. Angka tertulis di baris setinggi ≥ 10 px dan di N baris terbesar
+  yang tampak (yang bertabrakan: hanya yang lebih besar). Arahkan mouse ke bar untuk harga, size (koin dan USD),
+  dan jam update terakhir (book server tanpa jam). Selama DOM menyala, chart memberi ruang kosong di kanan selebar
+  kolom, jadi candle dan heatmap terbaru tidak tertutup. SET: **SATUAN** KOIN atau USD (size × harga tengah
+  baris; dipakai untuk lebar bar, angka, dan sorotan), sorot baris ≥ nilai, **GABUNG BUCKET PER BARIS** (1–10),
+  **ANGKA DI N BARIS TERBESAR** (bawaan 5), dan lebar kolom.
   **LIQUIDITY HEATMAP** (`HEAT`): book yang sama direkam tiap detik dan digambar di belakang candle seperti
-  Bookmap: makin terang makin tebal size di harga itu (relatif ke level tertebal yang tampak). DOM dan heatmap
+  Bookmap: makin terang makin tebal size di harga itu (relatif ke persentil 98 yang tampak, jadi satu tembok
+  raksasa tidak membuat yang lain gelap semua). DOM dan heatmap
   memakai satu koneksi. SET filter: **AUTO** (10% level terbesar di book saat itu), **KOIN** (size ≥ N koin dasar,
-  mis. BTC), atau **USD** (harga × size ≥ N dolar). Ambang yang dipakai tertulis di kiri atas pane. Kolom DOM
-  menutupi heatmap di tepi kanan; geser chart ke kiri untuk memberi ruang.
+  mis. BTC), atau **USD** (harga × size ≥ N dolar). Ambang yang dipakai tertulis di kiri atas pane. Untuk
+  `DEPTH_SYMBOLS` server juga menyimpan book tiap menit, jadi heatmap langsung berisi riwayat 300 candle terakhir
+  (satu kolom per candle = book saat candle itu tutup, seperti CoinGlass), tetap ada setelah reload dan sama di
+  semua perangkat; sesudahnya kolom live per detik.
 - **F2 SCREEN**: semua pair per quote asset (USDT, IDR, …), urut per kolom, filter, volume minimum.
 - **F3 ALERT**: alert harga sekali-picu, alert sentuh zona Imbalance (`IMB`) dan alert Absorption (`ABS`) + notifikasi push ke iPhone dan
   laptop (Telegram opsional).
@@ -217,7 +230,7 @@ $env:PGHOST="localhost"; $env:PGUSER="postgres"; $env:PGPASSWORD="..."; $env:PGD
 node src/index.js
 ```
 Buka http://localhost:3000. Push notification juga jalan di `localhost` pada Chrome/Edge.
-Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, order book DOM, dan filter heatmap (tanpa database): `npm test` di folder `app`.
+Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, order book DOM (termasuk book server: level stale dan bucket), dan filter heatmap (tanpa database): `npm test` di folder `app`.
 
 ## Konfigurasi
 
@@ -233,6 +246,9 @@ Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, order b
 | `BINANCE_REST_URL`, `BINANCE_WS_URL` | endpoint market data Binance | Ganti kalau perlu mirror |
 | `BINANCE_FUTURES_REST_URL`, `BINANCE_FUTURES_WS_URL` | `https://fapi.binance.com`, `wss://fstream.binance.com/market` | Endpoint perpetual. Stream kline/ticker futures hanya mengalir di jalur `/market` |
 | `FOOTPRINT_SYMBOLS` | `SYMBOLS` + versi `.P`-nya | Simbol yang footprint-nya direkam terus. `NONE` = mati |
+| `DEPTH_SYMBOLS` | `BTCUSDT,BTCUSDT.P` | Simbol yang order book penuhnya direkam server untuk DOM dan heatmap. `NONE` = mati (semua simbol pakai snapshot browser) |
+| `DEPTH_RETENTION_DAYS` | `14` | Umur riwayat heatmap (book per menit, ±5 MB per simbol per hari) |
+| `DEPTH_STALE_TTL_HOURS` | `6` | Level jauh yang tidak terkonfirmasi setelah koneksi putus (stale) dibuang setelah sekian jam |
 | `FOOTPRINT_BACKFILL_DAYS` | `14` | Hari yang diambil dari arsip Binance saat start (sekali per hari per simbol) |
 | `FOOTPRINT_RETENTION_DAYS` | `14` | Umur data per menit (resolusi tick). Bar chart footprint disimpan 180 hari |
 | `BINANCE_ARCHIVE_URL` | `https://data.binance.vision` | Sumber arsip aggTrades harian |
@@ -286,13 +302,23 @@ Tes aturan Imbalance Levels, geometri alat gambar, merge sinkron gambar, order b
   yang sama diubah di dua perangkat: yang tersinkron terakhir menang. Undo/redo hanya selama halaman terbuka. Alat v1 belum termasuk brush, pitchfork, Gann, pola, dan Elliott.
   Belum ada juga menu klik kanan, pilih banyak gambar, copy-paste, ukur cepat `Shift`+klik, mode gambar berulang,
   dan tab Visibility per timeframe.
-- **DOM hanya sejauh snapshot Binance.** Di luar rentang snapshot (BTC spot ±$1.800, perp ±$70 per sisi) stream
-  cuma melaporkan level yang berubah, jadi bagian itu tidak digambar; harga keluar rentang memicu snapshot baru.
-  Tidak ada data per order (MBO), jumlah order, atau riwayat DOM. Saat koneksi ke Binance putus atau sinkron
-  ulang, kolom hanya menulis `DOM: SINKRON…` sampai book lengkap lagi.
-- **Heatmap hanya sejak dinyalakan.** Binance tidak menyimpan riwayat order book, jadi heatmap mulai kosong saat
-  indikator dinyalakan, simbol diganti, atau filter diubah, dan hilang saat halaman di-reload. Rentang harganya sama
-  dengan DOM (snapshot). Saat sinkron ulang atau tab di latar belakang, heatmap berlubang (tidak diisi tebakan).
+- **DOM penuh hanya untuk `DEPTH_SYMBOLS`, dan butuh waktu.** Server baru tahu level jauh setelah level itu
+  berubah sejak mulai belajar. Book disimpan ke database tiap 5 menit dan saat server berhenti, lalu dimuat lagi
+  saat start (kalau umurnya di bawah `DEPTH_STALE_TTL_HOURS`). Setelah restart atau koneksi ke Binance putus,
+  level di luar snapshot baru ditandai stale (digambar redup) sampai berubah lagi; yang tidak berubah dibuang
+  setelah `DEPTH_STALE_TTL_HOURS`, jadi tembok jauh yang diam lama bisa hilang setelah putus. Heatmap belum
+  membedakan bagian stale. Binance memutus stream tiap 24 jam. Simbol lain hanya sejauh
+  snapshot (BTC spot ±$1.800, perp ±$70 per sisi): di luar itu stream cuma melaporkan level yang berubah, jadi
+  bagian itu tidak digambar, dan harga keluar rentang memicu snapshot baru. Tidak ada data per order (MBO),
+  jumlah order, atau riwayat DOM. Saat sinkron ulang, kolom menulis `SINKRON…`.
+- **Riwayat heatmap hanya untuk `DEPTH_SYMBOLS`, sejak server merekam.** Binance tidak menyimpan riwayat order
+  book, jadi riwayat mulai saat server pertama merekam dan dibatasi `DEPTH_RETENTION_DAYS`. Kolom riwayat = book
+  saat candle tutup: tembok yang muncul lalu hilang di tengah candle hanya terlihat live (per detik), tidak di
+  riwayat. Bagian candle yang sedang berjalan sebelum halaman dibuka kosong. Saat server resync atau mati, kolom
+  menit itu tidak ada (lubang). Simbol lain: heatmap mulai kosong saat indikator dinyalakan, simbol diganti, atau
+  filter diubah, dan hilang saat halaman di-reload. Rentang harganya sama dengan DOM (book server untuk
+  `DEPTH_SYMBOLS`, selain itu snapshot). Saat sinkron ulang atau tab di latar belakang, heatmap berlubang (tidak
+  diisi tebakan).
   Riwayat dibatasi ±3 juta level; yang tertua dibuang dulu.
 - **Belum ada compare, multi-chart, dan Pine.**
 - **Celah panjang.** Kalau app mati lebih dari ±20.000 bar, hanya 1.000 bar terbaru yang diisi ulang.

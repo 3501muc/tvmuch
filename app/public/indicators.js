@@ -133,7 +133,10 @@ export const INDICATORS = [
     // ATAS MBO DOM on a Level 2 feed: Binance has no per-order data, so one block per price level
     id: 'dom', cmd: 'DOM', label: 'DOM (LEVEL 2)', overlay: true, dom: true,
     inputs: [
-      { key: 'big', label: 'SOROT LEVEL ≥ SIZE (0 = MATI)', def: 0, min: 0 },
+      { key: 'unit', label: 'SATUAN (USD = SIZE × HARGA)', def: 'KOIN', options: ['KOIN', 'USD'] },
+      { key: 'big', label: 'SOROT BARIS ≥ NILAI DALAM SATUAN DI ATAS (0 = MATI)', def: 0, min: 0 },
+      { key: 'merge', label: 'GABUNG BUCKET PER BARIS (BTC: 1 = $10)', def: 1, min: 1, max: 10, int: true },
+      { key: 'top', label: 'ANGKA DI N BARIS TERBESAR (0 = MATI)', def: 5, min: 0, max: 20, int: true },
       { key: 'width', label: 'LEBAR KOLOM (PX)', def: 160, min: 40, max: 600, int: true },
     ],
   },
